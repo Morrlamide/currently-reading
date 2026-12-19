@@ -1,5 +1,5 @@
 const crypto = require("crypto");
-const { redis, loadItems, saveItems, publicView, TYPES } = require("./_lib");
+const { redis, loadItems, saveItems, publicView, parseMonth, TYPES, STATUSES } = require("./_lib");
 
 const sha = (s) => crypto.createHash("sha256").update(String(s)).digest();
 const clean = (s, max) =>
@@ -17,7 +17,8 @@ function validCoverUrl(u) {
 }
 
 const COVER_DATA = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/;
-const sorted = (items) => items.map(publicView).sort((a, b) => b.addedAt - a.addedAt);
+const sorted = (items) => items.map(publicView).sort((a, b) => b.statusAt - a.statusAt);
+const BAD_DATE = "Date must look like 2022 or 2022-05 (or leave it blank).";
 
 module.exports = async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
@@ -56,11 +57,15 @@ module.exports = async (req, res) => {
         if (!title) return res.status(400).json({ error: "Title is required." });
         if (items.length >= 200) return res.status(400).json({ error: "List is full (200 items). Delete some first." });
         const type = TYPES.includes(body.type) ? body.type : "Book";
+        const status = STATUSES.includes(body.status) ? body.status : "current";
+        let finishedOn = null;
+        if (status === "finished") {
+          finishedOn = parseMonth(body.finishedOn);
+          if (finishedOn === undefined) return res.status(400).json({ error: BAD_DATE });
+        }
         const id = crypto.randomBytes(6).toString("hex");
-        const item = {
-          id, title, author: clean(body.author, 150), type,
-          status: "current", addedAt: Date.now(), finishedAt: null,
-        };
+        const now = Date.now();
+        const item = { id, title, author: clean(body.author, 150), type, status, addedAt: now, statusAt: now, finishedOn };
         if (body.coverData) {
           if (typeof body.coverData !== "string" || body.coverData.length > 150000 || !COVER_DATA.test(body.coverData)) {
             return res.status(400).json({ error: "Cover image is invalid or too large." });
@@ -77,11 +82,30 @@ module.exports = async (req, res) => {
         return res.status(200).json({ ok: true, items: sorted(items) });
       }
 
-      case "finish": {
+      case "move": {
         const item = items.find((i) => i.id === body.id);
         if (!item) return res.status(404).json({ error: "Not found." });
-        item.status = "finished";
-        item.finishedAt = Date.now();
+        if (!STATUSES.includes(body.status)) return res.status(400).json({ error: "Unknown status." });
+        let finishedOn = null;
+        if (body.status === "finished") {
+          finishedOn = parseMonth(body.finishedOn);
+          if (finishedOn === undefined) return res.status(400).json({ error: BAD_DATE });
+        }
+        item.status = body.status;
+        item.finishedOn = finishedOn;
+        item.finishedAt = null;
+        item.statusAt = Date.now();
+        await saveItems(items);
+        return res.status(200).json({ ok: true, items: sorted(items) });
+      }
+
+      case "setdate": {
+        const item = items.find((i) => i.id === body.id);
+        if (!item) return res.status(404).json({ error: "Not found." });
+        if (item.status !== "finished") return res.status(400).json({ error: "Only finished items have a date." });
+        const finishedOn = parseMonth(body.finishedOn);
+        if (finishedOn === undefined) return res.status(400).json({ error: BAD_DATE });
+        item.finishedOn = finishedOn;
         await saveItems(items);
         return res.status(200).json({ ok: true, items: sorted(items) });
       }

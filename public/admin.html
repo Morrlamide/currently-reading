@@ -16,8 +16,9 @@
   label { display:block; font-size:13px; color:var(--muted); margin:12px 0 4px; }
   input, select { width:100%; padding:11px 12px; border-radius:10px; border:1px solid var(--line);
                   background:#12100f; color:var(--text); font-size:16px; }
-  button { padding:11px 16px; border-radius:10px; border:0; background:var(--accent); color:#1a1209;
-           font-weight:600; font-size:15px; cursor:pointer; }
+  button { padding:9px 13px; border-radius:10px; border:0; background:var(--accent); color:#1a1209;
+           font-weight:600; font-size:14px; cursor:pointer; }
+  button.big { padding:11px 16px; font-size:15px; }
   button.sec { background:#2a2622; color:var(--text); }
   button.del { background:transparent; color:#e57373; border:1px solid #4a2b2b; }
   button:disabled { opacity:.5; cursor:default; }
@@ -26,10 +27,13 @@
   .err { color:#e57373; } .ok { color:#7fd18b; }
   .preview { width:72px; height:108px; border-radius:8px; object-fit:cover; background:#2a2723; display:none; margin-top:10px; }
   ul { list-style:none; margin:0; padding:0; display:grid; gap:10px; }
-  li { display:flex; gap:12px; align-items:center; padding:10px; border-radius:12px; background:var(--card); }
+  li { padding:10px; border-radius:12px; background:var(--card); }
+  .top { display:flex; gap:12px; align-items:center; }
+  .acts { display:flex; gap:8px; flex-wrap:wrap; margin-top:10px; }
   .thumb { width:40px; height:60px; border-radius:5px; object-fit:cover; flex:none; background:#2a2723; }
   .grow { flex:1; min-width:0; }
   .t { overflow-wrap:anywhere; } .m { color:var(--muted); font-size:13px; }
+  .none { color:var(--muted); font-size:14px; }
   [hidden] { display:none !important; }
 </style>
 </head>
@@ -40,7 +44,7 @@
   <section class="box" id="login">
     <label for="pw">Password</label>
     <input id="pw" type="password" autocomplete="current-password">
-    <div class="row" style="margin-top:14px"><button id="loginBtn">Log in</button></div>
+    <div class="row" style="margin-top:14px"><button class="big" id="loginBtn">Log in</button></div>
     <div class="msg err" id="loginMsg"></div>
   </section>
 
@@ -52,23 +56,34 @@
       <input id="author" maxlength="150">
       <label for="type">Type</label>
       <select id="type"><option>Book</option><option>Manhwa</option><option>Manga</option><option>Comic</option><option>Other</option></select>
+      <label for="status">Status</label>
+      <select id="status">
+        <option value="current">Reading now</option>
+        <option value="paused">On hold</option>
+        <option value="finished">Finished</option>
+      </select>
+      <div id="dateWrap" hidden>
+        <label for="fdate">When did you finish it? (optional)</label>
+        <input id="fdate" placeholder="2022  or  May 2022  (blank = no date)">
+      </div>
       <label for="file">Cover photo (optional)</label>
       <input id="file" type="file" accept="image/*">
       <label for="url">...or paste a cover image link (optional)</label>
       <input id="url" type="url" placeholder="https://">
       <img class="preview" id="preview" alt="">
-      <div class="row" style="margin-top:16px"><button id="addBtn">Add</button><button class="sec" id="logoutBtn">Log out</button></div>
+      <div class="row" style="margin-top:16px"><button class="big" id="addBtn">Add</button><button class="big sec" id="logoutBtn">Log out</button></div>
       <div class="msg" id="msg"></div>
     </section>
 
-    <h2>Reading now</h2>
-    <ul id="cur"></ul>
-    <h2>Finished</h2>
-    <ul id="fin"></ul>
+    <h2 id="hCur">Reading now</h2><ul id="cur"></ul>
+    <h2 id="hPau">On hold</h2><ul id="pau"></ul>
+    <h2 id="hFin">Finished</h2><ul id="fin"></ul>
   </div>
 </main>
 <script>
 const $ = (id) => document.getElementById(id);
+const MONTHS = ["January","February","March","April","May","June","July","August","September","October","November","December"];
+const LABEL = { current: "Reading now", paused: "On hold", finished: "Finished" };
 let pw = "";
 try { pw = sessionStorage.getItem("pw") || ""; } catch (e) {}
 let coverData = null;
@@ -86,38 +101,90 @@ async function api(action, data = {}) {
 
 function say(text, ok) { const m = $("msg"); m.textContent = text; m.className = "msg " + (ok ? "ok" : "err"); }
 function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+function fmtDate(s) { if (!s) return ""; const [y, m] = s.split("-"); return m ? MONTHS[Number(m) - 1] + " " + y : y; }
 
-function row(i) {
-  const li = el("li");
-  if (i.cover) { const img = new Image(); img.className = "thumb"; img.alt = ""; img.src = i.cover; li.append(img); }
-  else li.append(el("div", "thumb"));
-  const g = el("div", "grow");
-  g.append(el("div", "t", i.title), el("div", "m", [i.author, i.type].filter(Boolean).join(" · ")));
-  li.append(g);
-  if (i.status === "current") {
-    const f = el("button", "sec", "Finished");
-    f.onclick = () => act("finish", i.id);
-    li.append(f);
+// Accepts 2022, 2022-05, 05/2022, May 2022. Returns "" for blank, null if unreadable.
+function normDate(s) {
+  s = s.trim();
+  if (!s) return "";
+  let m;
+  if ((m = /^(\d{4})$/.exec(s))) return m[1];
+  if ((m = /^(\d{4})[-\/](\d{1,2})$/.exec(s))) return m[1] + "-" + m[2].padStart(2, "0");
+  if ((m = /^(\d{1,2})[-\/](\d{4})$/.exec(s))) return m[2] + "-" + m[1].padStart(2, "0");
+  if ((m = /^([A-Za-z]{3,9})\.?,?\s+(\d{4})$/.exec(s))) {
+    const k = MONTHS.findIndex((n) => n.slice(0, 3).toLowerCase() === m[1].slice(0, 3).toLowerCase());
+    if (k >= 0) return m[2] + "-" + String(k + 1).padStart(2, "0");
   }
-  const d = el("button", "del", "Delete");
-  d.onclick = () => { if (confirm("Delete this entry?")) act("delete", i.id); };
-  li.append(d);
-  return li;
+  return null;
 }
 
-function render(items) {
-  $("cur").replaceChildren(...items.filter((i) => i.status === "current").map(row));
-  $("fin").replaceChildren(...items.filter((i) => i.status === "finished").map(row));
-}
+const ASK = "When did you finish it?\nType a year (2022) or a month and year (May 2022).\nLeave empty to show no date.";
 
-async function act(action, id) {
-  try { render((await api(action, { id })).items); say("", true); }
+async function moveTo(i, status) {
+  const data = { id: i.id, status };
+  if (status === "finished") {
+    const a = prompt(ASK, "");
+    if (a === null) return;
+    const n = normDate(a);
+    if (n === null) return say("I couldn't read that date. Try 2022 or May 2022.", false);
+    data.finishedOn = n;
+  }
+  run("move", data);
+}
+async function setDate(i) {
+  const a = prompt(ASK, i.finishedOn || "");
+  if (a === null) return;
+  const n = normDate(a);
+  if (n === null) return say("I couldn't read that date. Try 2022 or May 2022.", false);
+  run("setdate", { id: i.id, finishedOn: n });
+}
+async function run(action, data) {
+  try { render((await api(action, data)).items); say("", true); }
   catch (e) { say(e.message, false); }
 }
 
-function showApp(items) {
-  $("login").hidden = true; $("app").hidden = false; render(items);
+function row(i) {
+  const li = el("li");
+  const top = el("div", "top");
+  if (i.cover) { const img = new Image(); img.className = "thumb"; img.alt = ""; img.src = i.cover; top.append(img); }
+  else top.append(el("div", "thumb"));
+  const g = el("div", "grow");
+  const bits = [i.author, i.type];
+  if (i.status === "finished") bits.push(i.finishedOn ? "finished " + fmtDate(i.finishedOn) : "finished (no date)");
+  g.append(el("div", "t", i.title), el("div", "m", bits.filter(Boolean).join(" · ")));
+  top.append(g);
+  const acts = el("div", "acts");
+  for (const s of ["current", "paused", "finished"]) {
+    if (s === i.status) continue;
+    const b = el("button", "sec", "→ " + LABEL[s]);
+    b.onclick = () => moveTo(i, s);
+    acts.append(b);
+  }
+  if (i.status === "finished") {
+    const b = el("button", "sec", "Set date");
+    b.onclick = () => setDate(i);
+    acts.append(b);
+  }
+  const d = el("button", "del", "Delete");
+  d.onclick = () => { if (confirm("Delete this entry?")) run("delete", { id: i.id }); };
+  acts.append(d);
+  li.append(top, acts);
+  return li;
 }
+
+function fill(listId, headId, label, items) {
+  $(headId).textContent = label + " (" + items.length + ")";
+  const ul = $(listId);
+  if (!items.length) ul.replaceChildren(el("li", "none", "Nothing here."));
+  else ul.replaceChildren(...items.map(row));
+}
+function render(items) {
+  fill("cur", "hCur", "Reading now", items.filter((i) => i.status === "current"));
+  fill("pau", "hPau", "On hold", items.filter((i) => i.status === "paused"));
+  fill("fin", "hFin", "Finished", items.filter((i) => i.status === "finished"));
+}
+
+function showApp(items) { $("login").hidden = true; $("app").hidden = false; render(items); }
 
 async function login() {
   pw = $("pw").value;
@@ -138,12 +205,12 @@ async function resize(file) {
   c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
   return c.toDataURL("image/jpeg", 0.8);
 }
-
 function showPreview(src) {
   const p = $("preview");
   if (src) { p.src = src; p.style.display = "block"; } else { p.removeAttribute("src"); p.style.display = "none"; }
 }
 
+$("status").onchange = () => { $("dateWrap").hidden = $("status").value !== "finished"; };
 $("file").onchange = async (e) => {
   const f = e.target.files[0];
   coverData = null;
@@ -155,14 +222,20 @@ $("url").oninput = (e) => { if (!coverData) showPreview(e.target.value.startsWit
 
 $("addBtn").onclick = async () => {
   const btn = $("addBtn");
+  const status = $("status").value;
+  let finishedOn;
+  if (status === "finished") {
+    finishedOn = normDate($("fdate").value);
+    if (finishedOn === null) return say("I couldn't read that date. Try 2022 or May 2022.", false);
+  }
   btn.disabled = true;
   try {
     const j = await api("add", {
-      title: $("title").value, author: $("author").value, type: $("type").value,
+      title: $("title").value, author: $("author").value, type: $("type").value, status, finishedOn,
       coverData: coverData || undefined, coverUrl: coverData ? undefined : $("url").value.trim() || undefined,
     });
     render(j.items);
-    $("title").value = ""; $("author").value = ""; $("url").value = ""; $("file").value = "";
+    $("title").value = ""; $("author").value = ""; $("url").value = ""; $("file").value = ""; $("fdate").value = "";
     coverData = null; showPreview(null);
     say("Added.", true);
   } catch (e) { say(e.message, false); }
