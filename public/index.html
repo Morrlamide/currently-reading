@@ -1,1 +1,110 @@
-<h1>Coming soon</h1>
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Currently reading</title>
+<meta name="description" content="The books, manhwa and comics I'm reading right now.">
+<meta property="og:title" content="Currently reading">
+<meta property="og:description" content="The books, manhwa and comics I'm reading right now.">
+<meta name="twitter:card" content="summary">
+<style>
+  :root { color-scheme: dark; --bg:#100f0e; --card:#1b1917; --text:#f1ede6; --muted:#a79f94; --accent:#e0a458; }
+  * { box-sizing: border-box; }
+  body { margin:0; min-height:100vh; color:var(--text); font-family:system-ui,sans-serif;
+         background: radial-gradient(900px 500px at 15% -10%, #2a2118 0, transparent 60%), var(--bg); }
+  main { width:min(94vw,860px); margin:0 auto; padding:56px 0 80px; }
+  h1 { font-family:Georgia,"Times New Roman",serif; font-weight:600; font-size:clamp(32px,6vw,48px); margin:0 0 6px; }
+  .lead { color:var(--muted); margin:0 0 32px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(300px,1fr)); gap:16px; }
+  .card { display:flex; gap:16px; padding:16px; border-radius:16px; background:var(--card); }
+  .cover { width:96px; height:144px; border-radius:8px; object-fit:cover; flex:none; background:#2a2723; }
+  .ph { display:grid; place-items:center; font-family:Georgia,serif; font-size:36px; color:var(--accent);
+        background:linear-gradient(160deg,#2f2a24,#1d1a17); }
+  .type { display:inline-block; font-size:12px; color:var(--accent); border:1px solid #4a3b27; border-radius:999px; padding:2px 10px; }
+  .title { font-family:Georgia,serif; font-size:19px; margin:10px 0 4px; overflow-wrap:anywhere; }
+  .author { color:var(--muted); font-size:14px; overflow-wrap:anywhere; }
+  .empty { color:var(--muted); }
+  details { margin-top:44px; }
+  summary { cursor:pointer; color:var(--muted); font-size:15px; }
+  .hist { list-style:none; margin:16px 0 0; padding:0; display:grid; gap:10px; }
+  .hist li { display:flex; gap:12px; align-items:center; padding:10px; border-radius:12px; background:var(--card); }
+  .thumb { width:40px; height:60px; border-radius:5px; object-fit:cover; flex:none; background:#2a2723; }
+  .thumb.ph { font-size:18px; }
+  .hist .t { font-size:15px; overflow-wrap:anywhere; }
+  .hist .m { color:var(--muted); font-size:13px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Currently reading</h1>
+  <p class="lead">Books, manhwa and comics I'm in the middle of.</p>
+  <div class="grid" id="current"><p class="empty">Loading…</p></div>
+  <details id="histBox" hidden>
+    <summary id="histSummary"></summary>
+    <ul class="hist" id="hist"></ul>
+  </details>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+
+function placeholder(item, cls) {
+  const d = document.createElement("div");
+  d.className = cls + " ph";
+  d.textContent = (item.title || "?").trim().charAt(0).toUpperCase();
+  return d;
+}
+function coverEl(item, cls) {
+  if (!item.cover) return placeholder(item, cls);
+  const img = new Image();
+  img.className = cls; img.alt = ""; img.loading = "lazy"; img.src = item.cover;
+  img.onerror = () => img.replaceWith(placeholder(item, cls));
+  return img;
+}
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text != null) e.textContent = text;
+  return e;
+}
+const month = (ms) => new Date(ms).toLocaleDateString(undefined, { month: "short", year: "numeric" });
+
+function render(d) {
+  const cur = $("current");
+  cur.replaceChildren();
+  if (!d.current.length) cur.append(el("p", "empty", "Not in the middle of anything right now."));
+  for (const i of d.current) {
+    const card = el("article", "card");
+    const info = el("div");
+    info.append(el("span", "type", i.type), el("div", "title", i.title));
+    if (i.author) info.append(el("div", "author", i.author));
+    card.append(coverEl(i, "cover"), info);
+    cur.append(card);
+  }
+  const box = $("histBox");
+  if (d.history.length) {
+    box.hidden = false;
+    $("histSummary").textContent = `Previously read (${d.history.length})`;
+    const ul = $("hist");
+    ul.replaceChildren();
+    for (const i of d.history) {
+      const li = el("li");
+      const t = el("div");
+      t.append(el("div", "t", i.title),
+               el("div", "m", [i.author, i.type, i.finishedAt ? "finished " + month(i.finishedAt) : ""].filter(Boolean).join(" · ")));
+      li.append(coverEl(i, "thumb"), t);
+      ul.append(li);
+    }
+  }
+}
+
+(async () => {
+  try {
+    render(await (await fetch("/api/books")).json());
+  } catch (e) {
+    $("current").replaceChildren(el("p", "empty", "Couldn't load right now. Try again shortly."));
+  }
+})();
+</script>
+</body>
+</html>
